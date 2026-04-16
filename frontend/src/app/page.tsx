@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { RecordingControls } from '@/components/RecordingControls';
 import { useSidebar } from '@/components/Sidebar/SidebarProvider';
@@ -17,17 +17,58 @@ import { useRecordingStateSync } from '@/hooks/useRecordingStateSync';
 import { useRecordingStart } from '@/hooks/useRecordingStart';
 import { useRecordingStop } from '@/hooks/useRecordingStop';
 import { useTranscriptRecovery } from '@/hooks/useTranscriptRecovery';
+import { recordingService } from '@/services/recordingService';
+import { invoke } from '@tauri-apps/api/core';
+import { isDev } from '@/lib/env';
 
 import { TranscriptRecovery } from '@/components/TranscriptRecovery';
 import { indexedDBService } from '@/services/indexedDBService';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 
+// ─── Waveform visualizer config ──────────────────────────────────────────────
+const WAVEFORM_BAR_COUNT = 5;       // number of bars
+const WAVEFORM_GAIN = 1.0;          // amplify signal before mapping (raise for quiet mics)
+const WAVEFORM_MIN_HEIGHT = 0.12;   // bar floor (0–1) when silent
+const WAVEFORM_MAX_HEIGHT = 1.0;    // bar ceiling (0–1)
+const WAVEFORM_HEIGHT_PX_MAX = 30;  // max bar height in px (mapped from 0–1)
+const WAVEFORM_HEIGHT_PX_MIN = 4;   // min bar height in px (silence/paused)
+// Per-bar multiplier and offset — length must match WAVEFORM_BAR_COUNT
+const WAVEFORM_BAR_SHAPE = [
+  { mul: 0.7,  off: 0.12 },
+  { mul: 1.0,  off: 0.08 },
+  { mul: 0.85, off: 0.10 },
+];
+// ─────────────────────────────────────────────────────────────────────────────
+
 export default function Home() {
   // Local page state (not moved to contexts)
   const [isRecording, setIsRecordingState] = useState(false);
-  const [barHeights, setBarHeights] = useState(['58%', '76%', '58%']);
+  const [audioLevelBars, setAudioLevelBars] = useState(
+    Array.from({ length: WAVEFORM_BAR_COUNT }, (_, i) => WAVEFORM_BAR_SHAPE[i]?.off ?? WAVEFORM_MIN_HEIGHT)
+  );
+  const [showWaveformDebug, setShowWaveformDebug] = useState(false);
+  const [waveformDebug, setWaveformDebug] = useState<{
+    monitoring: boolean;
+    deviceNames: string[];
+    lastUpdateAt: number | null;
+    eventCount: number;
+    rms: number;
+    peak: number;
+    intensity: number;
+    sourceCount: number;
+  }>({
+    monitoring: false,
+    deviceNames: [],
+    lastUpdateAt: null,
+    eventCount: 0,
+    rms: 0,
+    peak: 0,
+    intensity: 0,
+    sourceCount: 0,
+  });
   const [showRecoveryDialog, setShowRecoveryDialog] = useState(false);
+  const waveformEventCountRef = useRef(0);
 
   // Use contexts for state management
   const { meetingTitle } = useTranscripts();
@@ -49,6 +90,18 @@ export default function Home() {
     setIsRecordingState,
     setIsRecordingDisabled
   );
+
+  const audioLevelDeviceNames = useMemo(
+    () => [
+      selectedDevices?.micDevice,
+      selectedDevices?.systemDevice,
+    ].filter((device): device is string => Boolean(device)),
+    [selectedDevices?.micDevice, selectedDevices?.systemDevice]
+  );
+  const audioLevelDeviceNamesRef = useRef(audioLevelDeviceNames);
+  useEffect(() => {
+    audioLevelDeviceNamesRef.current = audioLevelDeviceNames;
+  }, [audioLevelDeviceNames]);
 
   // Recovery hook
   const {
@@ -172,20 +225,135 @@ export default function Home() {
   };
 
   useEffect(() => {
-    if (recordingState.isRecording) {
-      const interval = setInterval(() => {
-        setBarHeights(prev => {
-          const newHeights = [...prev];
-          newHeights[0] = Math.random() * 20 + 10 + 'px';
-          newHeights[1] = Math.random() * 20 + 10 + 'px';
-          newHeights[2] = Math.random() * 20 + 10 + 'px';
-          return newHeights;
-        });
-      }, 300);
+    let unlistenAudioLevels: (() => void) | undefined;
+    let cancelled = false;
 
-      return () => clearInterval(interval);
+    const stopMonitoring = async () => {
+      try {
+        console.log('[WaveformDebug] stopping audio level monitoring');
+        await recordingService.stopAudioLevelMonitoring();
+      } catch (error) {
+        console.warn('Failed to stop audio level monitoring:', error);
+      }
+    };
+
+    const startMonitoring = async () => {
+      try {
+        let monitorDeviceNames = audioLevelDeviceNamesRef.current;
+        console.log('[WaveformDebug] recording started; selected devices:', monitorDeviceNames);
+
+        if (monitorDeviceNames.length === 0) {
+          const devices = await invoke<Array<{ name: string; device_type: 'Input' | 'Output' }>>('get_audio_devices');
+          const inputDevices = devices.filter(device => device.device_type === 'Input').map(device => device.name);
+          monitorDeviceNames = inputDevices.slice(0, 1);
+          console.log('[WaveformDebug] fallback audio devices from backend:', monitorDeviceNames);
+        }
+
+        if (cancelled) {
+          return;
+        }
+
+        // Even with no device names we still start monitoring — the backend
+        // reads real RMS from the audio pipeline regardless of device names.
+        if (monitorDeviceNames.length === 0) {
+          console.warn('[WaveformDebug] no device names resolved; starting monitoring anyway (pipeline provides levels)');
+        }
+
+        // Re-check cancellation after any async gap — device-name changes can
+        // trigger a dep-array re-run mid-await, making this invocation stale.
+        if (cancelled) {
+          return;
+        }
+
+        unlistenAudioLevels = await recordingService.onAudioLevels((payload) => {
+          const sourceLevels = payload.levels.filter((level) => level.is_active);
+          // Use all levels for waveform signal — is_active (>0.001) is too strict
+          // for quiet mics; we still want the bars to react to real signal.
+          const rms = payload.levels.length > 0
+            ? payload.levels.reduce((sum, level) => sum + level.rms_level, 0) / payload.levels.length
+            : 0;
+          const peak = payload.levels.length > 0
+            ? Math.max(...payload.levels.map((level) => level.peak_level))
+            : 0;
+
+          const intensity = Math.max(rms, peak, 0.04);
+          waveformEventCountRef.current += 1;
+          const eventCount = waveformEventCountRef.current;
+          console.log('[WaveformDebug] audio-levels event', {
+            eventCount,
+            timestamp: payload.timestamp,
+            levels: payload.levels,
+            sourceCount: sourceLevels.length,
+            rms,
+            peak,
+            intensity,
+          });
+
+          const gained = Math.sqrt(intensity) * WAVEFORM_GAIN;
+          setAudioLevelBars(
+            Array.from({ length: WAVEFORM_BAR_COUNT }, (_, i) => {
+              const { mul, off } = WAVEFORM_BAR_SHAPE[i] ?? { mul: 1, off: 0.1 };
+              return Math.max(WAVEFORM_MIN_HEIGHT, Math.min(WAVEFORM_MAX_HEIGHT, gained * mul + off));
+            })
+          );
+
+          setWaveformDebug({
+            monitoring: true,
+            deviceNames: monitorDeviceNames,
+            lastUpdateAt: payload.timestamp,
+            eventCount,
+            rms,
+            peak,
+            intensity,
+            sourceCount: sourceLevels.length,
+          });
+        });
+
+        if (cancelled) {
+          unlistenAudioLevels?.();
+          return;
+        }
+
+        await recordingService.startAudioLevelMonitoring(monitorDeviceNames);
+        setWaveformDebug(prev => ({
+          ...prev,
+          monitoring: true,
+          deviceNames: monitorDeviceNames,
+        }));
+      } catch (error) {
+        console.warn('Failed to start audio level monitoring:', error);
+        setWaveformDebug(prev => ({
+          ...prev,
+          monitoring: false,
+          deviceNames: audioLevelDeviceNamesRef.current,
+        }));
+      }
+    };
+
+    if (recordingState.isRecording) {
+      startMonitoring();
+    } else {
+      setAudioLevelBars(Array.from({ length: WAVEFORM_BAR_COUNT }, (_, i) => WAVEFORM_BAR_SHAPE[i]?.off ?? WAVEFORM_MIN_HEIGHT));
+      waveformEventCountRef.current = 0;
+      setWaveformDebug({
+        monitoring: false,
+        deviceNames: audioLevelDeviceNamesRef.current,
+        lastUpdateAt: null,
+        eventCount: 0,
+        rms: 0,
+        peak: 0,
+        intensity: 0,
+        sourceCount: 0,
+      });
+      void stopMonitoring();
     }
-  }, [recordingState.isRecording]);
+
+    return () => {
+      cancelled = true;
+      unlistenAudioLevels?.();
+      void stopMonitoring();
+    };
+  }, [recordingState.isRecording, audioLevelDeviceNames]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Computed values using global status
   const isProcessingStop = status === RecordingStatus.PROCESSING_TRANSCRIPTS || isProcessing;
@@ -231,7 +399,7 @@ export default function Home() {
                   marginLeft: sidebarCollapsed ? '4rem' : '16rem'
                 }}
               >
-                <div className="w-2/3 max-w-[750px] flex justify-center">
+                <div className="w-2/3 max-w-[750px] flex flex-col items-center gap-2">
                   <div className="bg-card rounded-full shadow-lg flex items-center">
                     <RecordingControls
                       isRecording={recordingState.isRecording}
@@ -239,7 +407,7 @@ export default function Home() {
                       onRecordingStart={handleRecordingStart}
                       onTranscriptReceived={() => { }} // Not actually used by RecordingControls
                       onStopInitiated={() => setIsStopping(true)}
-                      barHeights={barHeights}
+                      barHeights={audioLevelBars.map((level) => `${Math.round(level * WAVEFORM_HEIGHT_PX_MAX) + WAVEFORM_HEIGHT_PX_MIN}px`)}
                       onTranscriptionError={(message) => {
                         showModal('errorAlert', message);
                       }}
@@ -249,6 +417,30 @@ export default function Home() {
                       meetingName={meetingTitle}
                     />
                   </div>
+                  {isDev && recordingState.isRecording && (
+                    <div className="flex flex-col items-center gap-1">
+                      <button
+                        onClick={() => setShowWaveformDebug(v => !v)}
+                        className="text-base leading-none opacity-40 hover:opacity-80 transition-opacity"
+                        title="Toggle waveform debug"
+                      >
+                        🐛
+                      </button>
+                      {showWaveformDebug && (
+                        <div className="rounded-md border border-border bg-card/80 px-3 py-2 text-[11px] text-muted-foreground">
+                          <div className="font-mono">
+                            Waveform debug — {waveformDebug.monitoring ? 'monitoring' : 'idle'} | devices: {waveformDebug.deviceNames.length > 0 ? waveformDebug.deviceNames.join(', ') : 'none'} | events: {waveformDebug.eventCount}
+                          </div>
+                          <div className="font-mono">
+                            last rms: {waveformDebug.rms.toFixed(3)} | peak: {waveformDebug.peak.toFixed(3)} | intensity: {waveformDebug.intensity.toFixed(3)} | sources: {waveformDebug.sourceCount}
+                          </div>
+                          <div className="font-mono">
+                            bars: {audioLevelBars.map((value) => value.toFixed(2)).join(' / ')} | last update: {waveformDebug.lastUpdateAt ? new Date(waveformDebug.lastUpdateAt).toLocaleTimeString() : 'never'}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
