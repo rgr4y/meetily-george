@@ -129,3 +129,17 @@ pub struct TranscriptSetting {
     #[serde(rename = "openaiApiKey")]
     pub openai_api_key: Option<String>,
 }
+
+#[derive(Debug, Clone, FromRow, Serialize, Deserialize)]
+pub struct DailyRollup {
+    pub id: String,
+    pub date: String,                    // YYYY-MM-DD
+    pub summary: String,
+    pub key_themes: Option<String>,      // JSON array
+    pub action_items: Option<String>,    // JSON array
+    pub decisions: Option<String>,       // JSON array
+    pub meeting_count: i64,
+    pub total_duration_seconds: f64,
+    pub created_at: String,
+    pub updated_at: String,
+}
