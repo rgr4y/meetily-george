@@ -358,3 +358,88 @@ pub async fn api_save_structured_summary<R: Runtime>(
         "message": "Structured summary saved successfully"
     }))
 }
+
+/// Generate or regenerate a daily rollup for a given date
+#[tauri::command]
+pub async fn api_generate_daily_rollup<R: Runtime>(
+    _app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    date: String,
+    _auth_token: Option<String>,
+) -> Result<serde_json::Value, String> {
+    log_info!("api_generate_daily_rollup called for date: {}", date);
+    let pool = state.db_manager.pool();
+
+    match crate::summary::daily_rollup::DailyRollupGenerator::generate_for_date(
+        pool,
+        &date,
+        None, // app_data_dir - only needed for BuiltInAI, will be provided from settings
+    )
+    .await
+    {
+        Ok(rollup) => {
+            log_info!("Daily rollup generated successfully for date: {}", date);
+            Ok(serde_json::to_value(rollup).map_err(|e| e.to_string())?)
+        }
+        Err(e) => {
+            log_error!("Failed to generate daily rollup for date {}: {}", date, e);
+            Err(e)
+        }
+    }
+}
+
+/// Get a daily rollup for a given date
+#[tauri::command]
+pub async fn api_get_daily_rollup<R: Runtime>(
+    _app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    date: String,
+    _auth_token: Option<String>,
+) -> Result<Option<serde_json::Value>, String> {
+    log_info!("api_get_daily_rollup called for date: {}", date);
+    let pool = state.db_manager.pool();
+
+    use crate::database::repositories::daily::DailyRepository;
+
+    match DailyRepository::get_by_date(pool, &date)
+        .await
+        .map_err(|e| format!("Failed to get daily rollup: {}", e))?
+    {
+        Some(rollup) => {
+            log_info!("Daily rollup found for date: {}", date);
+            Ok(Some(serde_json::to_value(rollup).map_err(|e| e.to_string())?))
+        }
+        None => {
+            log_info!("No daily rollup found for date: {}", date);
+            Ok(None)
+        }
+    }
+}
+
+/// List recent daily rollups
+#[tauri::command]
+pub async fn api_list_daily_rollups<R: Runtime>(
+    _app: AppHandle<R>,
+    state: tauri::State<'_, AppState>,
+    limit: Option<i64>,
+    _auth_token: Option<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let limit = limit.unwrap_or(30);
+    log_info!("api_list_daily_rollups called with limit: {}", limit);
+    let pool = state.db_manager.pool();
+
+    use crate::database::repositories::daily::DailyRepository;
+
+    match DailyRepository::list_recent(pool, limit)
+        .await
+        .map_err(|e| format!("Failed to list daily rollups: {}", e))?
+    {
+        rollups => {
+            log_info!("Found {} daily rollups", rollups.len());
+            Ok(rollups
+                .into_iter()
+                .filter_map(|r| serde_json::to_value(r).ok())
+                .collect())
+        }
+    }
+}

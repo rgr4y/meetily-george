@@ -359,7 +359,7 @@ pub async fn api_search_transcripts<R: Runtime>(
     query: String,
     auth_token: Option<String>,
 ) -> Result<Vec<TranscriptSearchResult>, String> {
-    log_info!(
+    log_debug!(
         "api_search_transcripts called with query: '{}', auth_token: {}",
         query,
         auth_token.is_some()
@@ -369,7 +369,7 @@ pub async fn api_search_transcripts<R: Runtime>(
 
     match TranscriptsRepository::search_transcripts(pool, &query).await {
         Ok(results) => {
-            log_info!(
+            log_debug!(
                 "Search completed successfully with {} results.",
                 results.len()
             );

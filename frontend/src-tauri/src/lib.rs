@@ -694,6 +694,10 @@ pub fn run() {
             summary::api_save_structured_summary,
             summary::api_save_meeting_summary,
             summary::api_cancel_summary,
+            // Daily rollup commands
+            summary::api_generate_daily_rollup,
+            summary::api_get_daily_rollup,
+            summary::api_list_daily_rollups,
             // Template commands
             summary::api_list_templates,
             summary::api_get_template_details,

@@ -37,6 +37,7 @@ pub mod service;
 pub mod summary_engine;
 pub mod template_commands;
 pub mod templates;
+pub mod daily_rollup;
 
 // Re-export Tauri commands (with their generated __cmd__ variants)
 pub use commands::{
@@ -45,6 +46,8 @@ pub use commands::{
     __cmd__api_save_meeting_summary, api_cancel_summary,
     api_get_structured_summary, api_save_structured_summary,
     api_get_summary, api_process_transcript, api_save_meeting_summary,
+    __cmd__api_generate_daily_rollup, __cmd__api_get_daily_rollup, __cmd__api_list_daily_rollups,
+    api_generate_daily_rollup, api_get_daily_rollup, api_list_daily_rollups,
 };
 
 // Re-export template commands
