@@ -1,5 +1,5 @@
 ---
-status: pending
+status: in_progress
 epic: waveform-visualization
 depends_on: none
 ---
