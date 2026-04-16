@@ -3,6 +3,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { recordingService } from '@/services/recordingService';
 
+import { AudioLevelData, AudioLevelUpdate } from '@/services/recordingService';
+
 /**
  * Recording state synchronized with backend
  * This context provides a single source of truth for recording state
@@ -31,6 +33,8 @@ interface RecordingState {
   recordingDuration: number | null;  // Total duration including pauses
   activeDuration: number | null;     // Active recording time (excluding pauses)
 
+  audioLevels: Map<string, AudioLevelData>; // Real-time audio levels
+
   // NEW: Lifecycle status
   status: RecordingStatus;
   statusMessage?: string;  // Optional message for current status
@@ -44,6 +48,7 @@ interface RecordingStateContextType extends RecordingState {
   isStopping: boolean;
   isProcessing: boolean;
   isSaving: boolean;
+  audioLevelsMap: Map<string, AudioLevelData>; // For easier consumption in components
 }
 
 const RecordingStateContext = createContext<RecordingStateContextType | null>(null);
@@ -63,6 +68,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     isActive: false,
     recordingDuration: null,
     activeDuration: null,
+    audioLevels: new Map<string, AudioLevelData>(),
     status: RecordingStatus.IDLE,  // NEW: Initialize with IDLE status
     statusMessage: undefined,       // NEW: No message initially
   });
@@ -71,7 +77,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
 
   // NEW: Status setter with logging
   const setStatus = useCallback((status: RecordingStatus, message?: string) => {
-    console.log(`[RecordingState] Status: ${state.status} → ${status}`, message || '');
+    console.log('[RecordingStateContext] setStatus:', status, message || '');
 
     setState(prev => ({
       ...prev,
@@ -95,6 +101,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         isActive: backendState.is_active,
         recordingDuration: backendState.recording_duration,
         activeDuration: backendState.active_duration,
+        audioLevels: new Map(), // Clear levels on sync to avoid stale data if needed
       }));
 
       console.log('[RecordingStateContext] Synced with backend:', backendState);
@@ -201,6 +208,21 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
         });
         unsubscribers.push(unlistenResumed);
 
+        // Listen for real-time audio levels
+        const unlistenLevels = await recordingService.onAudioLevels((update: AudioLevelUpdate) => {
+          setState(prev => {
+            const newLevels = new Map<string, AudioLevelData>();
+            update.levels.forEach(level => {
+              newLevels.set(level.device_name, level);
+            });
+            return {
+              ...prev,
+              audioLevels: newLevels,
+            };
+          });
+        });
+        unsubscribers.push(unlistenLevels);
+
         console.log('[RecordingStateContext] Event listeners set up successfully');
       } catch (error) {
         console.error('[RecordingStateContext] Failed to set up event listeners:', error);
@@ -232,6 +254,7 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
     isStopping: state.status === RecordingStatus.STOPPING,
     isProcessing: state.status === RecordingStatus.PROCESSING_TRANSCRIPTS,
     isSaving: state.status === RecordingStatus.SAVING,
+    audioLevelsMap: state.audioLevels,
   }), [state, setStatus]);
 
   return (

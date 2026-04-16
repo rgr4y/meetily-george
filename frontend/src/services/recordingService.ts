@@ -22,6 +22,19 @@ export interface RecordingStoppedPayload {
   meeting_name?: string;
 }
 
+export interface AudioLevelData {
+  device_name: string;
+  device_type: string; // "input" or "output"
+  rms_level: number;   // RMS level (0.0 to 1.0)
+  peak_level: number;  // Peak level (0.0 to 1.0)
+  is_active: boolean;  // Whether audio is being detected
+}
+
+export interface AudioLevelUpdate {
+  timestamp: number;
+  levels: AudioLevelData[];
+}
+
 /**
  * Recording Service
  * Singleton service for managing recording lifecycle operations
@@ -105,6 +118,23 @@ export class RecordingService {
     return invoke('resume_recording');
   }
 
+  /**
+   * Start audio level monitoring for the provided devices.
+   * @param deviceNames - Device names to monitor
+   */
+  async startAudioLevelMonitoring(deviceNames: string[]): Promise<void> {
+    return invoke('start_audio_level_monitoring', {
+      deviceNames,
+    });
+  }
+
+  /**
+   * Stop audio level monitoring.
+   */
+  async stopAudioLevelMonitoring(): Promise<void> {
+    return invoke('stop_audio_level_monitoring');
+  }
+
   // Event Listeners
 
   /**
@@ -138,7 +168,7 @@ export class RecordingService {
 
   /**
    * Listen for recording-resumed event
-   * @param callback - Function to call when recording resumes
+   * @param callback - Function to call when recording is resumed
    * @returns Promise that resolves to unlisten function
    */
   async onRecordingResumed(callback: () => void): Promise<UnlistenFn> {
@@ -147,7 +177,7 @@ export class RecordingService {
 
   /**
    * Listen for chunk-drop-warning event (audio buffer overflow)
-   * @param callback - Function to call when chunks are dropped
+   * @param callback - Function to call when a warning is received
    * @returns Promise that resolves to unlisten function
    */
   async onChunkDropWarning(callback: (warning: string) => void): Promise<UnlistenFn> {
@@ -163,6 +193,17 @@ export class RecordingService {
    */
   async onSpeechDetected(callback: () => void): Promise<UnlistenFn> {
     return listen('speech-detected', callback);
+  }
+
+  /**
+   * Listen for audio levels update event
+   * @param callback - Function to call when new levels are available
+   * @returns Promise that resolves to unlisten function
+   */
+  async onAudioLevels(callback: (payload: AudioLevelUpdate) => void): Promise<UnlistenFn> {
+    return listen<AudioLevelUpdate>('audio-levels', (event) => {
+      callback(event.payload);
+    });
   }
 }
 
