@@ -449,6 +449,7 @@ const Sidebar: React.FC = () => {
 
     const isHomePage = pathname === '/';
     const isMeetingPage = pathname?.includes('/meeting-details');
+    const isDailyDigestPage = pathname === '/daily-digest';
     const isSettingsPage = pathname === '/settings';
 
     return (
@@ -521,6 +522,21 @@ const Sidebar: React.FC = () => {
             </TooltipTrigger>
             <TooltipContent side="right">
               <p>Meeting Notes</p>
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                onClick={() => router.push('/daily-digest')}
+                className={`p-2 rounded-lg transition-colors duration-150 ${isDailyDigestPage ? 'bg-accent' : 'hover:bg-accent'
+                  }`}
+              >
+                <Calendar className="w-5 h-5 text-muted-foreground" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">
+              <p>Daily Digest</p>
             </TooltipContent>
           </Tooltip>
 
@@ -600,7 +616,7 @@ const Sidebar: React.FC = () => {
                 )}
               </div>
               {searchQuery && item.id === 'meetings' && isSearching && (
-                <span className="ml-2 text-xs text-blue-500 animate-pulse">Searching...</span>
+                <span className="ml-2 text-xs text-primary animate-pulse">Searching...</span>
               )}
             </>
           ) : (
@@ -615,7 +631,15 @@ const Sidebar: React.FC = () => {
                     <Plus className="w-3.5 h-3.5 text-primary" />
                   </div>
                 )}
-                <span className="flex-1 break-words">{item.title}</span>
+                <span className="flex-1 break-words">
+                  {searchQuery && hasTranscriptMatch 
+                    ? item.title.split(new RegExp(`(${searchQuery})`, 'gi')).map((part, i) => 
+                        part.toLowerCase() === searchQuery.toLowerCase() 
+                          ? <span key={i} className="bg-primary/20 text-primary font-medium rounded-sm px-0.5">{part}</span> 
+                          : part
+                      )
+                    : item.title}
+                </span>
                 {isMeetingItem && (
                   <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150">
                     <button
@@ -645,7 +669,11 @@ const Sidebar: React.FC = () => {
               {/* Show transcript match snippet if available */}
               {hasTranscriptMatch && (
                 <div className="mt-1 ml-8 text-xs text-muted-foreground bg-accent p-1.5 rounded border border-border line-clamp-2">
-                  <span className="font-medium text-primary">Match:</span> {matchingResult.matchContext}
+                  {matchingResult.matchContext.split(new RegExp(`(${searchQuery})`, 'gi')).map((part, i) => 
+                    part.toLowerCase() === searchQuery.toLowerCase() 
+                      ? <span key={i} className="bg-primary/20 text-primary font-medium rounded-sm px-0.5">{part}</span> 
+                      : part
+                  )}
                 </div>
               )}
             </div>

@@ -40,7 +40,11 @@ export function RecordingPostProcessingProvider({ children }: { children: React.
 
         if (aborted) {
           // Effect was cleaned up before the promise resolved — remove listener immediately
-          unlisten();
+          try {
+            unlisten();
+          } catch (e) {
+            console.warn('[RecordingPostProcessing] Error cleaning up early listener:', e);
+          }
           return;
         }
 

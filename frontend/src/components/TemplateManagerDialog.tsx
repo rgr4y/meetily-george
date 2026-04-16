@@ -180,7 +180,7 @@ export function TemplateManagerDialog({
 
   const isReadOnly = editorMode === 'view';
   const canSave = editorMode !== 'view' && editName.trim() && editDescription.trim() && editSections.length > 0 &&
-    editSections.every(s => s.title.trim() && s.instruction.trim() && s.format);
+    editSections.every(s => s.title?.trim() && s.instruction?.trim() && s.format);
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) { goToList(); } onOpenChange(v); }}>
