@@ -1,6 +1,7 @@
 # Task 3.1: Dailies Table + Migration + Model
 
-status: pending
+status: done
+completed: 2026-04-16
 epic: task-daily-rollups-3.0.md
 depends_on: none
 

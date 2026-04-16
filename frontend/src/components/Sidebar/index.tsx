@@ -832,6 +832,14 @@ const Sidebar: React.FC = () => {
             )}
 
             <button
+              onClick={() => router.push('/daily-digest')}
+              className={`w-full flex items-center justify-center px-3 py-1.5 mt-1 text-sm font-medium select-none rounded-lg transition-colors shadow-sm ${pathname === '/daily-digest' ? 'bg-accent text-foreground' : 'bg-muted hover:bg-accent text-foreground'}`}
+            >
+              <Calendar className="w-4 h-4 mr-2" />
+              <span>Daily Digest</span>
+            </button>
+
+            <button
               onClick={() => router.push('/settings')}
               className="w-full flex items-center justify-center px-3 py-1.5 mt-1 mb-1 text-sm font-medium text-foreground select-none bg-muted hover:bg-accent rounded-lg transition-colors shadow-sm"
             >

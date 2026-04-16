@@ -1,6 +1,7 @@
 # Task 3.3: Frontend Daily Digest View
 
-status: pending
+status: done
+completed: 2026-04-16
 epic: task-daily-rollups-3.0.md
 depends_on: task-daily-rollups-3.2.md
 
