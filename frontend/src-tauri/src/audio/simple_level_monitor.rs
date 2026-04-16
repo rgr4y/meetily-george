@@ -27,7 +27,7 @@ pub async fn start_monitoring<R: Runtime>(
     app_handle: AppHandle<R>,
     device_names: Vec<String>,
 ) -> Result<()> {
-    info!("Starting simplified audio level monitoring for devices: {:?}", device_names);
+    info!("Starting audio level monitoring for devices: {:?}", device_names);
 
     // Stop any existing monitoring
     IS_MONITORING.store(false, Ordering::SeqCst);
@@ -38,26 +38,38 @@ pub async fn start_monitoring<R: Runtime>(
     // Start new monitoring
     IS_MONITORING.store(true, Ordering::SeqCst);
 
-    // For now, create fake level data to test the UI
     let app_handle_clone = app_handle.clone();
+    // Keep a copy of device_names for labelling the emitted levels. If no
+    // device names were provided we still emit so the frontend sees events.
+    let mic_name = device_names.first().cloned().unwrap_or_else(|| "microphone".to_string());
+
     tokio::spawn(async move {
-        let mut counter: f32 = 0.0;
-
         while IS_MONITORING.load(Ordering::SeqCst) {
-            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+            tokio::time::sleep(tokio::time::Duration::from_millis(33)).await; // ~30 Hz
 
-            counter += 0.1;
-            let fake_level = (counter.sin().abs() * 0.8) as f32; // Simulate varying levels
+            // Read real levels produced by the audio pipeline (lock-free).
+            // Falls back to silence when the pipeline hasn't produced data yet.
+            let (mic_rms, sys_rms, mic_peak, sys_peak) =
+                crate::audio::pipeline_level::load_levels().unwrap_or((0.0, 0.0, 0.0, 0.0));
 
-            let levels: Vec<AudioLevelData> = device_names.iter().map(|name| {
-                AudioLevelData {
-                    device_name: name.clone(),
-                    device_type: "input".to_string(),
-                    rms_level: fake_level,
-                    peak_level: fake_level * 1.2,
-                    is_active: fake_level > 0.1,
-                }
-            }).collect();
+            let mut levels = vec![AudioLevelData {
+                device_name: mic_name.clone(),
+                device_type: "input".to_string(),
+                rms_level: mic_rms,
+                peak_level: mic_peak,
+                is_active: mic_rms > 0.001,
+            }];
+
+            // Include system audio level when it's non-zero
+            if sys_rms > 0.0 || sys_peak > 0.0 {
+                levels.push(AudioLevelData {
+                    device_name: "system".to_string(),
+                    device_type: "output".to_string(),
+                    rms_level: sys_rms,
+                    peak_level: sys_peak,
+                    is_active: sys_rms > 0.001,
+                });
+            }
 
             let update = AudioLevelUpdate {
                 timestamp: std::time::SystemTime::now()
@@ -81,8 +93,10 @@ pub async fn start_monitoring<R: Runtime>(
 
 /// Stop audio level monitoring
 pub async fn stop_monitoring() -> Result<()> {
-    info!("Stopping simplified audio level monitoring");
+    info!("Stopping audio level monitoring");
     IS_MONITORING.store(false, Ordering::SeqCst);
+    // Clear stale pipeline levels so the next session starts clean
+    crate::audio::pipeline_level::clear_levels();
     Ok(())
 }
 

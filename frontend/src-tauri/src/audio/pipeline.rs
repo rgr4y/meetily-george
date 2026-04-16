@@ -814,6 +814,19 @@ impl AudioPipeline {
                         self.last_summary_time = std::time::Instant::now();
                     }
 
+                    // Update real-time level state for waveform visualization.
+                    // Computed before the ring-buffer consumes the data so we always
+                    // have fresh per-device levels even when the mixer hasn't fired yet.
+                    if !chunk.data.is_empty() {
+                        let n = chunk.data.len() as f32;
+                        let rms = (chunk.data.iter().map(|&x| x * x).sum::<f32>() / n).sqrt();
+                        let peak = chunk.data.iter().map(|&x| x.abs()).fold(0.0_f32, f32::max);
+                        match chunk.device_type {
+                            DeviceType::Microphone => super::pipeline_level::update_mic_level(rms, peak),
+                            DeviceType::System => super::pipeline_level::update_sys_level(rms, peak),
+                        }
+                    }
+
                     // STEP 1: Add raw audio to ring buffer for mixing
                     // Microphone audio is already normalized at capture level (AudioCapture)
                     // System audio remains raw
