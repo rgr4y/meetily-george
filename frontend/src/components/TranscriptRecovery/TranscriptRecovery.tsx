@@ -44,21 +44,27 @@ export function TranscriptRecovery({
   const [isLoadingPreview, setIsLoadingPreview] = useState(false);
   const [isRecovering, setIsRecovering] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [pendingDeleteMeetingId, setPendingDeleteMeetingId] = useState<string | null>(null);
 
-  // Reset selection when dialog opens
   useEffect(() => {
     if (isOpen) {
       setSelectedMeetingId(null);
       setPreviewTranscripts([]);
+      setPendingDeleteMeetingId(null);
     }
   }, [isOpen]);
 
-  // Auto-select first meeting if available
   useEffect(() => {
     if (isOpen && recoverableMeetings.length > 0 && !selectedMeetingId) {
       handleMeetingSelect(recoverableMeetings[0].meetingId);
     }
   }, [isOpen, recoverableMeetings]);
+
+  useEffect(() => {
+    if (pendingDeleteMeetingId && pendingDeleteMeetingId !== selectedMeetingId) {
+      setPendingDeleteMeetingId(null);
+    }
+  }, [pendingDeleteMeetingId, selectedMeetingId]);
 
   const handleMeetingSelect = async (meetingId: string) => {
     setSelectedMeetingId(meetingId);
@@ -66,7 +72,6 @@ export function TranscriptRecovery({
 
     try {
       const transcripts = await onLoadPreview(meetingId);
-      // Limit to first 10 for preview
       setPreviewTranscripts(transcripts.slice(0, 10));
     } catch (error) {
       console.error('Failed to load preview:', error);
@@ -92,18 +97,26 @@ export function TranscriptRecovery({
     }
   };
 
-  const handleDelete = async () => {
+  const requestDelete = () => {
     if (!selectedMeetingId) return;
+    setPendingDeleteMeetingId(selectedMeetingId);
+  };
 
-    if (!confirm('Are you sure you want to delete this meeting? This cannot be undone.')) {
-      return;
-    }
+  const cancelDelete = () => {
+    if (!isDeleting) setPendingDeleteMeetingId(null);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDeleteMeetingId || isDeleting) return;
 
     setIsDeleting(true);
     try {
-      await onDelete(selectedMeetingId);
-      setSelectedMeetingId(null);
-      setPreviewTranscripts([]);
+      await onDelete(pendingDeleteMeetingId);
+      if (selectedMeetingId === pendingDeleteMeetingId) {
+        setSelectedMeetingId(null);
+        setPreviewTranscripts([]);
+      }
+      setPendingDeleteMeetingId(null);
     } catch (error) {
       console.error('Delete failed:', error);
       alert('Failed to delete meeting. Please try again.');
@@ -115,198 +128,214 @@ export function TranscriptRecovery({
   const selectedMeeting = recoverableMeetings.find(m => m.meetingId === selectedMeetingId);
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-4xl h-[80vh] flex flex-col p-0">
-        <DialogHeader className="px-6 pt-6">
-          <DialogTitle className="text-2xl">Recover Interrupted Meetings</DialogTitle>
-          <DialogDescription>
-            We found {recoverableMeetings.length} meeting{recoverableMeetings.length !== 1 ? 's' : ''} that {recoverableMeetings.length !== 1 ? 'were' : 'was'} interrupted. Select a meeting to preview and recover it.
-          </DialogDescription>
-        </DialogHeader>
+    <>
+      <Dialog open={isOpen} onOpenChange={onClose}>
+        <DialogContent className="max-w-4xl h-[80vh] flex flex-col p-0">
+          <DialogHeader className="px-6 pt-6">
+            <DialogTitle className="text-2xl">Recover Interrupted Meetings</DialogTitle>
+            <DialogDescription>
+              We found {recoverableMeetings.length} meeting{recoverableMeetings.length !== 1 ? 's' : ''} that {recoverableMeetings.length !== 1 ? 'were' : 'was'} interrupted. Select a meeting to preview and recover it.
+            </DialogDescription>
+          </DialogHeader>
 
-        <div className="flex-1 flex gap-4 px-6 pb-6 overflow-hidden">
-          {/* Meeting List */}
-          <div className="w-1/3 flex flex-col">
-            <h3 className="text-sm font-medium mb-2">Interrupted Meetings</h3>
-            <ScrollArea className="flex-1 border rounded-lg">
-              <div className="p-2 space-y-2">
-                {recoverableMeetings.map((meeting) => (
-                  <button
-                    key={meeting.meetingId}
-                    onClick={() => handleMeetingSelect(meeting.meetingId)}
-                    className={cn(
-                      'w-full text-left p-3 rounded-lg border transition-colors',
-                      selectedMeetingId === meeting.meetingId
-                        ? 'bg-primary/10 border-primary'
-                        : 'hover:bg-muted border-transparent'
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-sm truncate">{meeting.title}</p>
-                        <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-                          <Clock className="w-3 h-3" />
-                          {formatDistanceToNow(new Date(meeting.lastUpdated), { addSuffix: true })}
-                        </p>
-                        <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
-                          <FileText className="w-3 h-3" />
-                          {meeting.transcriptCount} transcript{meeting.transcriptCount !== 1 ? 's' : ''}
-                        </p>
-                      </div>
-                      {meeting.folderPath ? (
-                        <span title="Audio available">
-                          <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
-                        </span>
-                      ) : (
-                        <span title="No audio">
-                          <AlertCircle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
-                        </span>
+          <div className="flex-1 flex gap-4 px-6 pb-6 overflow-hidden">
+            <div className="w-1/3 flex flex-col">
+              <h3 className="text-sm font-medium mb-2">Interrupted Meetings</h3>
+              <ScrollArea className="flex-1 border rounded-lg">
+                <div className="p-2 space-y-2">
+                  {recoverableMeetings.map((meeting) => (
+                    <button
+                      key={meeting.meetingId}
+                      onClick={() => handleMeetingSelect(meeting.meetingId)}
+                      className={cn(
+                        'w-full text-left p-3 rounded-lg border transition-colors',
+                        selectedMeetingId === meeting.meetingId
+                          ? 'bg-primary/10 border-primary'
+                          : 'hover:bg-muted border-transparent'
                       )}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </ScrollArea>
-          </div>
-
-          {/* Preview Panel */}
-          <div className="flex-1 flex flex-col">
-            <h3 className="text-sm font-medium mb-2">Preview</h3>
-            <div className="flex-1 border rounded-lg overflow-hidden flex flex-col">
-              {selectedMeeting ? (
-                <>
-                  {/* Meeting Info */}
-                  <div className="p-4 border-b bg-muted/50">
-                    <h4 className="font-semibold">{selectedMeeting.title}</h4>
-                    <p className="text-sm text-muted-foreground mt-1">
-                      Started {new Date(selectedMeeting.startTime).toLocaleString()}
-                    </p>
-                    <div className="flex items-center gap-4 mt-2 text-sm">
-                      <span className="flex items-center gap-1">
-                        <FileText className="w-4 h-4" />
-                        {selectedMeeting.transcriptCount} transcripts
-                      </span>
-                      {selectedMeeting.folderPath ? (
-                        <span className="flex items-center gap-1 text-green-600">
-                          <CheckCircle2 className="w-4 h-4" />
-                          Audio available
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1 text-yellow-600">
-                          <AlertCircle className="w-4 h-4" />
-                          No audio
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Transcript Preview */}
-                  <ScrollArea className="flex-1 p-4">
-                    {isLoadingPreview ? (
-                      <div className="flex items-center justify-center h-full text-muted-foreground">
-                        Loading preview...
-                      </div>
-                    ) : previewTranscripts.length > 0 ? (
-                      <div className="space-y-3">
-                        <Alert>
-                          <AlertDescription>
-                            Showing first {previewTranscripts.length} transcript segments (of {selectedMeeting.transcriptCount} total)
-                          </AlertDescription>
-                        </Alert>
-                        {previewTranscripts.map((transcript, index) => {
-                          // Handle different timestamp formats
-                          const getTimestamp = () => {
-                            if (!transcript.timestamp) return '--:--';
-                            try {
-                              const date = new Date(transcript.timestamp);
-                              if (isNaN(date.getTime())) {
-                                // If timestamp is invalid, try audio_start_time
-                                if (transcript.audio_start_time !== undefined) {
-                                  const totalSecs = Math.floor(transcript.audio_start_time);
-                                  const mins = Math.floor(totalSecs / 60);
-                                  const secs = totalSecs % 60;
-                                  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-                                }
-                                return '--:--';
-                              }
-                              return date.toLocaleTimeString();
-                            } catch {
-                              return '--:--';
-                            }
-                          };
-
-                          return (
-                            <div key={index} className="text-sm">
-                              <span className="text-muted-foreground">[{getTimestamp()}]</span>{' '}
-                              <span>{transcript.text}</span>
-                            </div>
-                          );
-                        })}
-                        {selectedMeeting.transcriptCount > 10 && (
-                          <p className="text-sm text-muted-foreground italic">
-                            ... and {selectedMeeting.transcriptCount - 10} more transcript{selectedMeeting.transcriptCount - 10 !== 1 ? 's' : ''}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium text-sm truncate">{meeting.title}</p>
+                          <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                            <Clock className="w-3 h-3" />
+                            {formatDistanceToNow(new Date(meeting.lastUpdated), { addSuffix: true })}
                           </p>
+                          <p className="text-xs text-muted-foreground flex items-center gap-1 mt-1">
+                            <FileText className="w-3 h-3" />
+                            {meeting.transcriptCount} transcript{meeting.transcriptCount !== 1 ? 's' : ''}
+                          </p>
+                        </div>
+                        {meeting.folderPath ? (
+                          <span title="Audio available">
+                            <CheckCircle2 className="w-4 h-4 text-green-500 flex-shrink-0" />
+                          </span>
+                        ) : (
+                          <span title="No audio">
+                            <AlertCircle className="w-4 h-4 text-yellow-500 flex-shrink-0" />
+                          </span>
                         )}
                       </div>
-                    ) : (
-                      <div className="flex items-center justify-center h-full text-muted-foreground">
-                        No transcripts to preview
-                      </div>
-                    )}
-                  </ScrollArea>
-                </>
-              ) : (
-                <div className="flex items-center justify-center h-full text-muted-foreground">
-                  Select a meeting to preview
+                    </button>
+                  ))}
                 </div>
-              )}
+              </ScrollArea>
+            </div>
+
+            <div className="flex-1 flex flex-col">
+              <h3 className="text-sm font-medium mb-2">Preview</h3>
+              <div className="flex-1 border rounded-lg overflow-hidden flex flex-col">
+                {selectedMeeting ? (
+                  <>
+                    <div className="p-4 border-b bg-muted/50">
+                      <h4 className="font-semibold">{selectedMeeting.title}</h4>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Started {new Date(selectedMeeting.startTime).toLocaleString()}
+                      </p>
+                      <div className="flex items-center gap-4 mt-2 text-sm">
+                        <span className="flex items-center gap-1">
+                          <FileText className="w-4 h-4" />
+                          {selectedMeeting.transcriptCount} transcripts
+                        </span>
+                        {selectedMeeting.folderPath ? (
+                          <span className="flex items-center gap-1 text-green-600">
+                            <CheckCircle2 className="w-4 h-4" />
+                            Audio available
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-1 text-yellow-600">
+                            <AlertCircle className="w-4 h-4" />
+                            No audio
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <ScrollArea className="flex-1 p-4">
+                      {isLoadingPreview ? (
+                        <div className="flex items-center justify-center h-full text-muted-foreground">
+                          Loading preview...
+                        </div>
+                      ) : previewTranscripts.length > 0 ? (
+                        <div className="space-y-3">
+                          <Alert>
+                            <AlertDescription>
+                              Showing first {previewTranscripts.length} transcript segments (of {selectedMeeting.transcriptCount} total)
+                            </AlertDescription>
+                          </Alert>
+                          {previewTranscripts.map((transcript, index) => {
+                            const getTimestamp = () => {
+                              if (!transcript.timestamp) return '--:--';
+                              try {
+                                const date = new Date(transcript.timestamp);
+                                if (isNaN(date.getTime())) {
+                                  if (transcript.audio_start_time !== undefined) {
+                                    const totalSecs = Math.floor(transcript.audio_start_time);
+                                    const mins = Math.floor(totalSecs / 60);
+                                    const secs = totalSecs % 60;
+                                    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+                                  }
+                                  return '--:--';
+                                }
+                                return date.toLocaleTimeString();
+                              } catch {
+                                return '--:--';
+                              }
+                            };
+
+                            return (
+                              <div key={index} className="text-sm">
+                                <span className="text-muted-foreground">[{getTimestamp()}]</span>{' '}
+                                <span>{transcript.text}</span>
+                              </div>
+                            );
+                          })}
+                          {selectedMeeting.transcriptCount > 10 && (
+                            <p className="text-sm text-muted-foreground italic">
+                              ... and {selectedMeeting.transcriptCount - 10} more transcript{selectedMeeting.transcriptCount - 10 !== 1 ? 's' : ''}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-center h-full text-muted-foreground">
+                          No transcripts to preview
+                        </div>
+                      )}
+                    </ScrollArea>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-center h-full text-muted-foreground">
+                    Select a meeting to preview
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        <DialogFooter className="px-6 pb-6">
-          <Button
-            variant="outline"
-            onClick={onClose}
-            disabled={isRecovering || isDeleting}
-          >
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={handleDelete}
-            disabled={!selectedMeetingId || isRecovering || isDeleting}
-          >
-            {isDeleting ? (
-              <>
-                <XCircle className="w-4 h-4 mr-2 animate-spin" />
-                Deleting...
-              </>
-            ) : (
-              <>
-                <Trash2 className="w-4 h-4 mr-2" />
-                Delete
-              </>
-            )}
-          </Button>
-          <Button
-            onClick={handleRecover}
-            disabled={!selectedMeetingId || isRecovering || isDeleting}
-          >
-            {isRecovering ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 mr-2 animate-spin" />
-                Recovering...
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="w-4 h-4 mr-2" />
-                Recover
-              </>
-            )}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <DialogFooter className="px-6 pb-6">
+            <Button
+              variant="outline"
+              onClick={onClose}
+              disabled={isRecovering || isDeleting}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={requestDelete}
+              disabled={!selectedMeetingId || isRecovering || isDeleting}
+            >
+              {isDeleting ? (
+                <>
+                  <XCircle className="w-4 h-4 mr-2 animate-spin" />
+                  Deleting...
+                </>
+              ) : (
+                <>
+                  <Trash2 className="w-4 h-4 mr-2" />
+                  Delete
+                </>
+              )}
+            </Button>
+            <Button
+              onClick={handleRecover}
+              disabled={!selectedMeetingId || isRecovering || isDeleting}
+            >
+              {isRecovering ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 mr-2 animate-spin" />
+                  Recovering...
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4 mr-2" />
+                  Recover
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pendingDeleteMeetingId !== null} onOpenChange={(open) => { if (!open) cancelDelete(); }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Delete interrupted meeting?</DialogTitle>
+            <DialogDescription>
+              This will permanently remove the selected recoverable meeting and its preview data.
+              This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={cancelDelete} disabled={isDeleting}>
+              Cancel
+            </Button>
+            <Button variant="destructive" onClick={confirmDelete} disabled={isDeleting}>
+              {isDeleting ? 'Deleting...' : 'Delete meeting'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
