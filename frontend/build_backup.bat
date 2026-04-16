@@ -23,7 +23,7 @@ if "%~1" == "debug" (
     call :_print_help
     exit /b 0
 ) else (
-    set "DEBUG=false"
+    set "DEBUG=false" 
 )
 
 echo 🚀 Building Meetily application...
