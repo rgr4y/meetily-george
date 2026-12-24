@@ -110,3 +110,17 @@ export interface TranscriptSegmentData {
   text: string;
   confidence?: number;
 }
+
+// Daily Rollup / Digest types
+export interface DailyRollup {
+  id: string;
+  date: string;
+  summary: string;
+  key_themes: string | null;
+  action_items: string | null;
+  decisions: string | null;
+  meeting_count: number;
+  total_duration_seconds: number;
+  created_at: string;
+  updated_at: string;
+}
