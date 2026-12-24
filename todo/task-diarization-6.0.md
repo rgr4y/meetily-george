@@ -66,7 +66,12 @@ Surface as a settings toggle: **"Diarize microphone (multi-speaker room)"** — 
 
 ## Sub-tasks
 
-- `task-diarization-6.1.md` — Speaker change detection (energy-based heuristic, non-macOS fallback)
-- `task-diarization-6.2.md` — Store speaker labels + update transcript pipeline
-- `task-diarization-6.3.md` — Frontend speaker display in transcript
-- `task-diarization-6.4.md` — speech-swift sidecar integration (Sortformer diarization + VAD on Apple Silicon)
+- `task-diarization-6.1.md` — Speaker change detection (energy-based heuristic, cross-platform fallback). Creates `diarization/` module, `DiarizationProvider` trait, `SpeakerChangeDetector`, adds `speaker` field to DB model + API types, `diarize_microphone` setting migration.
+- `task-diarization-6.2.md` — Store speaker labels + update transcript pipeline. Wires detector into live recording, retranscription, and import paths. Adds `api_run_diarization` for retroactive re-labeling.
+- `task-diarization-6.3.md` — Frontend speaker display. `SpeakerBadge` component, `groupBySpeaker` utility, colored left-border grouping in `TranscriptView` and `VirtualizedTranscriptView`, "Diarize microphone" settings toggle.
+- `task-diarization-6.4.md` — speech-swift sidecar integration (macOS only). `SpeechSwiftProvider` with Sortformer + VAD, `speaker_profiles` table + cosine similarity for cross-session identity, runtime provider dispatch, `#[cfg(target_os = "macos")]` gates throughout.
+
+## Execution order
+
+6.1 → 6.2 → 6.3 (can start in parallel with 6.4 after 6.2)
+6.2 → 6.4

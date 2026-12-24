@@ -82,3 +82,4 @@ frontend/src-tauri/binaries/
 Cargo.lock
 .claude
 .omx/
+.kiro
